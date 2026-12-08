@@ -51,17 +51,17 @@ VozLab utiliza conceptos fundamentales del procesamiento digital de señales.
 
 ### Modelo de ruido aditivo
 
-Una señal de voz contaminada se representa mediante:
+El modelo utilizado para representar una señal de voz contaminada es:
 
-\[
+$$
 y[n] = x[n] + v[n]
-\]
+$$
 
 Donde:
 
-- \(x[n]\): señal de voz original.
-- \(v[n]\): ruido añadido.
-- \(y[n]\): señal de voz contaminada.
+- $x[n]$: señal de voz original.
+- $v[n]$: ruido agregado.
+- $y[n]$: señal contaminada.
 
 El objetivo del procesamiento es obtener una señal que conserve la información de voz y reduzca, en la medida de lo posible, el ruido.
 
@@ -245,23 +245,26 @@ Para analizar el comportamiento de los filtros, VozLab contempla dos métricas p
 
 ### Relación señal-ruido (SNR)
 
-La SNR permite evaluar la proporción entre la potencia de la señal útil y la potencia del ruido.
+La relación señal-ruido permite medir la proporción entre la potencia de la señal original y la potencia del ruido o error:
 
-\[
-SNR = 10\log_{10}\left(\frac{P_{\text{señal}}}{P_{\text{ruido}}}\right)
-\]
+$$
+SNR = 10 \log_{10}\left(
+\frac{\sum_{n=0}^{N-1} x[n]^2}
+{\sum_{n=0}^{N-1} (x[n]-\hat{x}[n])^2}
+\right)
+$$
 
-Un valor mayor indica una relación más favorable entre señal y ruido.
+El resultado se expresa en decibelios (dB).
 
 ### Error cuadrático medio (MSE)
 
-El MSE mide la diferencia promedio al cuadrado entre dos señales:
+El error cuadrático medio mide la diferencia promedio entre la señaloriginal y la señal procesada:
 
-\[
-MSE = \frac{1}{N}\sum_{n=0}^{N-1}(x[n]-\hat{x}[n])^2
-\]
-
-Un valor menor indica una diferencia numérica menor respecto a la referencia.
+$$
+MSE = \frac{1}{N}
+\sum_{n=0}^{N-1}
+(x[n]-\hat{x}[n])^2
+$$
 
 ### Consideración sobre las métricas
 
