@@ -1,6 +1,1 @@
-fastapi>=0.115,<1.0
-uvicorn[standard]>=0.30,<1.0
-numpy>=1.26
-scipy>=1.13
-soundfile>=0.12
-python-multipart>=0.0.9
+fastapi>=0.110\nuvicorn[standard]>=0.27\nnumpy>=1.26\nscipy>=1.12\nsoundfile>=0.12\npython-multipart>=0.0.9\n

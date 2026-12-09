@@ -1,204 +1,110 @@
-
-from fastapi import FastAPI, File, HTTPException, UploadFile
+import io, uuid
+import numpy as np
+import soundfile as sf
+from scipy import signal
+from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from .audio import (
-    SESSIONS,
-    add_noise,
-    analyze,
-    apply_filter,
-    create_session,
-    decode_wav,
-    encode_wav,
-    reset_session
-)
+app = FastAPI(title="VozLab API", version="1.0.0")
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173","http://127.0.0.1:5173"],
+                   allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+SESSIONS = {}
 
+class ProcessConfig(BaseModel):
+    noise_type: str = "none"
+    noise_level: float = Field(0.25, ge=0, le=1)
+    noise_frequency: float = Field(440, gt=0, le=20000)
+    filter_type: str = "none"
+    low_cut: float = Field(200, gt=0, le=96000)
+    high_cut: float = Field(3400, gt=0, le=96000)
+    filter_order: int = Field(4, ge=1, le=10)
 
-app = FastAPI(
-    title="VozLab API",
-    version="1.1.0"
-)
+def mono(x):
+    x = np.asarray(x, dtype=np.float64)
+    if x.ndim == 2: x = x.mean(axis=1)
+    if x.ndim != 1 or not len(x): raise ValueError("Audio vacío o formato no válido.")
+    return x
 
+def metrics(x, y):
+    n = min(len(x), len(y)); x=x[:n]; y=y[:n]
+    mse=float(np.mean((x-y)**2)); p=float(np.mean(x*x))
+    snr=None if mse <= 1e-15 or p <= 1e-15 else float(10*np.log10(p/mse))
+    return {"snr_db":snr,"mse":mse,"rms":float(np.sqrt(np.mean(y*y))),"peak":float(np.max(np.abs(y)))}
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173"
-    ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"]
-)
+def analysis(x, fs):
+    n=len(x); step=max(1,n//5000)
+    t=(np.arange(0,n,step)/fs).tolist(); wave=x[::step].astype(float).tolist()
+    spec=np.fft.rfft(x*np.hanning(n)); freq=np.fft.rfftfreq(n,1/fs)
+    db=20*np.log10(np.maximum(np.abs(spec),1e-12))
+    idx=np.flatnonzero(freq<=min(10000,fs/2)); idx=idx[::max(1,len(idx)//4000)]
+    return {"time":t,"waveform":wave,"frequencies":freq[idx].tolist(),"spectrum_db":db[idx].tolist()}
 
+def process(original, fs, c):
+    y=original.copy()
+    if c.noise_type=="white" and c.noise_level:
+        y += np.random.default_rng(2026).normal(0,c.noise_level*max(np.std(y),1e-8),len(y))
+    elif c.noise_type=="sinusoidal" and c.noise_level:
+        t=np.arange(len(y))/fs
+        y += c.noise_level*max(np.max(np.abs(y)),1e-8)*np.sin(2*np.pi*c.noise_frequency*t)
+    elif c.noise_type not in ("none","white","sinusoidal"): raise ValueError("Tipo de ruido no válido.")
+    nyq=fs/2
+    if c.filter_type!="none":
+        if c.filter_type=="lowpass":
+            if not 0<c.high_cut<nyq: raise ValueError(f"Frecuencia superior debe ser menor que {nyq:g} Hz.")
+            sos=signal.butter(c.filter_order,c.high_cut,btype="lowpass",fs=fs,output="sos")
+        elif c.filter_type=="highpass":
+            if not 0<c.low_cut<nyq: raise ValueError(f"Frecuencia inferior debe ser menor que {nyq:g} Hz.")
+            sos=signal.butter(c.filter_order,c.low_cut,btype="highpass",fs=fs,output="sos")
+        elif c.filter_type=="bandpass":
+            if not 0<c.low_cut<c.high_cut<nyq: raise ValueError(f"Debe cumplirse 0 < inferior < superior < {nyq:g} Hz.")
+            sos=signal.butter(c.filter_order,[c.low_cut,c.high_cut],btype="bandpass",fs=fs,output="sos")
+        else: raise ValueError("Tipo de filtro no válido.")
+        try: y=signal.sosfiltfilt(sos,y)
+        except ValueError: y=signal.sosfilt(sos,y)
+    return np.nan_to_num(y)
 
-class NoiseRequest(BaseModel):
-    noise_type: str = Field(pattern="^(white|sine)$")
-    amount: float = Field(ge=0, le=1)
-    frequency: float = Field(default=440, gt=0)
+def wav_bytes(x,fs):
+    b=io.BytesIO(); sf.write(b,np.clip(x,-1,1),fs,format="WAV",subtype="PCM_16"); return b.getvalue()
 
+@app.get("/health")
+def health(): return {"status":"ok","service":"VozLab API"}
 
-class FilterRequest(BaseModel):
-    filter_type: str = Field(
-        pattern="^(lowpass|highpass|bandpass)$"
-    )
-    low_cut: float = Field(default=100, gt=0)
-    high_cut: float = Field(default=3000, gt=0)
-    order: int = Field(default=4, ge=1, le=10)
-
-
-def get_session(audio_id):
-    session = SESSIONS.get(audio_id)
-
-    if session is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Sesion de audio no encontrada."
-        )
-
-    return session
-
-
-@app.get("/api/health")
-def health():
-    return {
-        "status": "ok",
-        "service": "VozLab API"
-    }
-
-
-@app.post("/api/audio/upload")
-async def upload_audio(file: UploadFile = File(...)):
+@app.post("/api/audio")
+async def upload(file: UploadFile=File(...)):
     if not file.filename or not file.filename.lower().endswith(".wav"):
-        raise HTTPException(
-            status_code=415,
-            detail="Solo se aceptan archivos WAV."
-        )
-
-    data = await file.read()
-
-    if len(data) > 30 * 1024 * 1024:
-        raise HTTPException(
-            status_code=413,
-            detail="El archivo supera los 30 MB."
-        )
-
+        raise HTTPException(400,"Carga un archivo WAV.")
     try:
-        audio, sr = decode_wav(data)
+        x,fs=sf.read(io.BytesIO(await file.read()),dtype="float64",always_2d=False); x=mono(x)
+    except Exception as e: raise HTTPException(400,f"No se pudo leer el WAV: {e}")
+    if not 4000<=fs<=192000: raise HTTPException(400,"Frecuencia de muestreo fuera del rango 4000–192000 Hz.")
+    if len(x)<16: raise HTTPException(400,"Audio demasiado corto.")
+    aid=str(uuid.uuid4()); original=x.copy()
+    SESSIONS[aid]={"original":original,"processed":original.copy(),"fs":int(fs)}
+    return {"audio_id":aid,"filename":file.filename,"sample_rate":int(fs),"duration":len(x)/fs,
+            "samples":len(x),"analysis":analysis(x,fs),"metrics":metrics(x,x)}
 
-        audio_id = create_session(audio, sr)
+@app.post("/api/audio/{aid}/process")
+def apply(aid:str,c:ProcessConfig):
+    s=SESSIONS.get(aid)
+    if not s: raise HTTPException(404,"Sesión no encontrada. Vuelve a cargar el WAV.")
+    try: y=process(s["original"],s["fs"],c)
+    except ValueError as e: raise HTTPException(400,str(e))
+    s["processed"]=y
+    return {"analysis":analysis(y,s["fs"]),"metrics":metrics(s["original"],y),
+            "sample_rate":s["fs"],"duration":len(y)/s["fs"]}
 
-        return {
-            "audio_id": audio_id,
-            "analysis": analyze(audio, sr)
-        }
+@app.post("/api/audio/{aid}/reset")
+def reset(aid:str):
+    s=SESSIONS.get(aid)
+    if not s: raise HTTPException(404,"Sesión no encontrada.")
+    s["processed"]=s["original"].copy(); x=s["original"]
+    return {"analysis":analysis(x,s["fs"]),"metrics":metrics(x,x),"sample_rate":s["fs"],"duration":len(x)/s["fs"]}
 
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=str(exc)
-        )
-
-
-@app.get("/api/audio/{audio_id}/analysis")
-def get_analysis(audio_id):
-    session = get_session(audio_id)
-
-    return analyze(
-        session.audio,
-        session.sample_rate,
-        session.original_audio
-    )
-
-
-@app.post("/api/audio/{audio_id}/noise")
-def noise(audio_id, request: NoiseRequest):
-    session = get_session(audio_id)
-
-    try:
-        result = add_noise(
-            session,
-            request.noise_type,
-            request.amount,
-            request.frequency
-        )
-
-        return {
-            "message": "Ruido actualizado correctamente.",
-            "analysis": analyze(
-                result,
-                session.sample_rate,
-                session.original_audio
-            )
-        }
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=str(exc)
-        )
-
-
-@app.post("/api/audio/{audio_id}/filter")
-def filter_audio_endpoint(audio_id, request: FilterRequest):
-    session = get_session(audio_id)
-
-    try:
-        result = apply_filter(
-            session,
-            request.filter_type,
-            request.low_cut,
-            request.high_cut,
-            request.order
-        )
-
-        return {
-            "message": "Filtro actualizado correctamente.",
-            "analysis": analyze(
-                result,
-                session.sample_rate,
-                session.original_audio
-            )
-        }
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=str(exc)
-        )
-
-
-@app.post("/api/audio/{audio_id}/reset")
-def reset_audio(audio_id):
-    session = get_session(audio_id)
-
-    result = reset_session(session)
-
-    return {
-        "message": "Audio original restablecido correctamente.",
-        "analysis": analyze(
-            result,
-            session.sample_rate
-        )
-    }
-
-
-@app.get("/api/audio/{audio_id}/download")
-def download_audio(audio_id):
-    session = get_session(audio_id)
-
-    wav = encode_wav(
-        session.audio,
-        session.sample_rate
-    )
-
-    return Response(
-        content=wav,
-        media_type="audio/wav",
-        headers={
-            "Content-Disposition":
-            'attachment; filename="vozlab_procesado.wav"'
-        }
-    )
+@app.get("/api/audio/{aid}/download")
+def download(aid:str):
+    s=SESSIONS.get(aid)
+    if not s: raise HTTPException(404,"Sesión no encontrada.")
+    return Response(wav_bytes(s["processed"],s["fs"]),media_type="audio/wav",
+                    headers={"Content-Disposition":'attachment; filename="vozlab_procesado.wav"'})

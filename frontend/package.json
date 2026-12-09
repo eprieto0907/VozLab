@@ -15,12 +15,11 @@
     "react-plotly.js": "^2.6.0"
   },
   "devDependencies": {
-    "@types/plotly.js": "^2.35.0",
-    "@types/react": "^18.3.12",
-    "@types/react-dom": "^18.3.1",
-    "@types/react-plotly.js": "^2.6.3",
-    "@vitejs/plugin-react": "^4.3.4",
-    "typescript": "~5.6.2",
-    "vite": "^5.4.11"
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@types/plotly.js": "^2.33.3",
+    "@vitejs/plugin-react": "^4.3.1",
+    "typescript": "^5.5.4",
+    "vite": "^5.4.8"
   }
 }
