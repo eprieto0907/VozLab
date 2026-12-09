@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import Plot from 'react-plotly.js';
-import {Analysis,AudioInfo,Config,Metrics,downloadUrl,processAudio,resetAudio,uploadWav} from './api';
+import {Analysis,AudioInfo,Config,Metrics,downloadUrl,streamUrl,processAudio,resetAudio,uploadWav} from './api';
 
 const initial:Config={noise_type:'none',noise_level:.25,noise_frequency:440,filter_type:'none',low_cut:200,high_cut:3400,filter_order:4};
 function wavBlob(b:AudioBuffer){
@@ -18,15 +18,15 @@ function Metric({title,value,sub}:{title:string;value:string;sub:string}){return
 
 export default function App(){
  const [audio,setAudio]=useState<AudioInfo|null>(null),[plot,setPlot]=useState<Analysis|null>(null),[metrics,setMetrics]=useState<Metrics|null>(null);
- const [cfg,setCfg]=useState<Config>(initial),[busy,setBusy]=useState(false),[recording,setRecording]=useState(false),[error,setError]=useState(''),[status,setStatus]=useState('Carga un WAV o graba una muestra.');
+ const [cfg,setCfg]=useState<Config>(initial),[busy,setBusy]=useState(false),[recording,setRecording]=useState(false),[error,setError]=useState(''),[status,setStatus]=useState('Carga un WAV o graba una muestra.'),[playbackVersion,setPlaybackVersion]=useState(0);
  const recorder=useRef<MediaRecorder|null>(null),chunks=useRef<Blob[]>([]),stream=useRef<MediaStream|null>(null);
  useEffect(()=>()=>stream.current?.getTracks().forEach(t=>t.stop()),[]);
  const set=(k:keyof Config,v:string|number)=>setCfg(p=>({...p,[k]:v}));
- async function load(file:File){setBusy(true);setError('');try{const a=await uploadWav(file);setAudio(a);setPlot(a.analysis);setMetrics(a.metrics);setCfg(initial);setStatus(`Audio cargado: ${a.filename}`)}catch(e){setError(e instanceof Error?e.message:'Error al cargar')}finally{setBusy(false)}}
+ async function load(file:File){setBusy(true);setError('');try{const a=await uploadWav(file);setAudio(a);setPlot(a.analysis);setMetrics(a.metrics);setCfg(initial);setPlaybackVersion(v=>v+1);setStatus(`Audio cargado: ${a.filename}`)}catch(e){setError(e instanceof Error?e.message:'Error al cargar')}finally{setBusy(false)}}
  async function start(){setError('');try{const s=await navigator.mediaDevices.getUserMedia({audio:true});stream.current=s;const r=new MediaRecorder(s);recorder.current=r;chunks.current=[];r.ondataavailable=e=>{if(e.data.size)chunks.current.push(e.data)};r.onstop=async()=>{try{const blob=new Blob(chunks.current,{type:r.mimeType});const ctx=new AudioContext();const decoded=await ctx.decodeAudioData(await blob.arrayBuffer());await load(new File([wavBlob(decoded)],'grabacion_vozlab.wav',{type:'audio/wav'}));await ctx.close()}catch(e){setError(`No se pudo convertir la grabación: ${e instanceof Error?e.message:'error'}`)}finally{s.getTracks().forEach(t=>t.stop());stream.current=null}};r.start();setRecording(true);setStatus('Grabando…')}catch(e){setError(`No se pudo acceder al micrófono: ${e instanceof Error?e.message:'permiso denegado'}`)}}
  function stop(){recorder.current?.stop();setRecording(false);setStatus('Procesando grabación…')}
- async function apply(){if(!audio)return;setBusy(true);setError('');try{const r=await processAudio(audio.audio_id,cfg);setPlot(r.analysis);setMetrics(r.metrics);setStatus('Procesado desde el audio original.')}catch(e){setError(e instanceof Error?e.message:'Error de procesamiento')}finally{setBusy(false)}}
- async function reset(){if(!audio)return;setBusy(true);setError('');try{const r=await resetAudio(audio.audio_id);setPlot(r.analysis);setMetrics(r.metrics);setCfg(initial);setStatus('Se restauró el audio original.')}catch(e){setError(e instanceof Error?e.message:'Error al restaurar')}finally{setBusy(false)}}
+ async function apply(){if(!audio)return;setBusy(true);setError('');try{const r=await processAudio(audio.audio_id,cfg);setPlot(r.analysis);setMetrics(r.metrics);setPlaybackVersion(v=>v+1);setStatus('Procesado desde el audio original.')}catch(e){setError(e instanceof Error?e.message:'Error de procesamiento')}finally{setBusy(false)}}
+ async function reset(){if(!audio)return;setBusy(true);setError('');try{const r=await resetAudio(audio.audio_id);setPlot(r.analysis);setMetrics(r.metrics);setCfg(initial);setPlaybackVersion(v=>v+1);setStatus('Se restauró el audio original.')}catch(e){setError(e instanceof Error?e.message:'Error al restaurar')}finally{setBusy(false)}}
  const fmt=(n:number|null,d=4)=>n===null?'N/D':n.toFixed(d);
  const chartLayout={autosize:true,height:255,margin:{l:48,r:12,t:10,b:42},paper_bgcolor:'rgba(0,0,0,0)',plot_bgcolor:'rgba(0,0,0,0)',font:{color:'#9fb0c4'},xaxis:{gridcolor:'#26384c'},yaxis:{gridcolor:'#26384c'}};
  return <main className="shell">
@@ -39,6 +39,7 @@ export default function App(){
     <div className="or">o</div><button className="btn secondary wide" disabled={busy||recording} onClick={start}>● Grabar voz</button>
     {recording&&<button className="btn danger wide" onClick={stop}>■ Detener grabación</button>}
     {audio&&<div className="file"><b>WAV</b><div><strong>{audio.filename}</strong><small>{audio.sample_rate.toLocaleString()} Hz · {audio.duration.toFixed(2)} s · {audio.samples.toLocaleString()} muestras</small></div></div>}
+    {audio&&<div className="playback"><label>Escucha el audio actual</label><audio key={playbackVersion} controls preload="metadata" src={streamUrl(audio.audio_id)}>Tu navegador no admite la reproducción de audio.</audio><small>El reproductor se actualiza al aplicar filtros o restablecer el original.</small></div>}
     <div className="heading subhead"><i>02</i><div><b>Procesamiento</b><small>Configura ruido y filtrado.</small></div></div>
     <div className="field"><label>Tipo de ruido</label><select value={cfg.noise_type} onChange={e=>set('noise_type',e.target.value)}><option value="none">Sin ruido</option><option value="white">Ruido blanco</option><option value="sinusoidal">Ruido sinusoidal</option></select></div>
     {cfg.noise_type!=='none'&&<><div className="field"><label>Intensidad <b>{cfg.noise_level.toFixed(2)}</b></label><input type="range" min="0" max="1" step=".05" value={cfg.noise_level} onChange={e=>set('noise_level',Number(e.target.value))}/></div>{cfg.noise_type==='sinusoidal'&&<div className="field"><label>Frecuencia del tono (Hz)</label><input type="number" value={cfg.noise_frequency} onChange={e=>set('noise_frequency',Number(e.target.value))}/></div>}</>}

@@ -8,3 +8,4 @@ export async function uploadWav(file:File):Promise<AudioInfo>{const f=new FormDa
 export async function processAudio(id:string,c:Config){return (await checked(await fetch(`${BASE}/api/audio/${id}/process`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)}))).json()}
 export async function resetAudio(id:string){return (await checked(await fetch(`${BASE}/api/audio/${id}/reset`,{method:'POST'}))).json()}
 export const downloadUrl=(id:string)=>`${BASE}/api/audio/${id}/download`;
+export const streamUrl=(id:string)=>`${BASE}/api/audio/${id}/stream`;

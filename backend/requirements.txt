@@ -1,6 +1,1 @@
-﻿fastapi>=0.110
-uvicorn[standard]>=0.27
-numpy>=1.26
-scipy>=1.12
-soundfile>=0.12
-python-multipart>=0.0.9
+fastapi>=0.110\nuvicorn[standard]>=0.27\nnumpy>=1.26\nscipy>=1.12\nsoundfile>=0.12\npython-multipart>=0.0.9\n

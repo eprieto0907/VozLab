@@ -108,3 +108,16 @@ def download(aid:str):
     if not s: raise HTTPException(404,"Sesión no encontrada.")
     return Response(wav_bytes(s["processed"],s["fs"]),media_type="audio/wav",
                     headers={"Content-Disposition":'attachment; filename="vozlab_procesado.wav"'})
+
+
+@app.get("/api/audio/{aid}/stream")
+def stream_audio(aid: str):
+    s = SESSIONS.get(aid)
+    if not s:
+        raise HTTPException(404, "Sesión no encontrada. Vuelve a cargar el WAV.")
+    return Response(
+        wav_bytes(s["processed"], s["fs"]),
+        media_type="audio/wav",
+        headers={"Content-Disposition": 'inline; filename="vozlab_reproduccion.wav"',
+                 "Cache-Control": "no-store"}
+    )
